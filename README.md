@@ -7,7 +7,9 @@ This is idea #8 from the assignment, with the stretch feature (deadlines and ref
 ## Team
 | Name | Roll no | Main part (contract / backend / frontend) |
 |---|---|---|
-| Aatqa Rehman | (roll no) | contract, backend, frontend |
+| Aatqa Rehman | 23I-0012 | contract + tests, deployment |
+| Moomena Asad | 23I-0054 | backend (indexer, API) |
+| Maha Asghar | 23I-0010 | frontend (pages, transactions) |
 
 ## Architecture
 
