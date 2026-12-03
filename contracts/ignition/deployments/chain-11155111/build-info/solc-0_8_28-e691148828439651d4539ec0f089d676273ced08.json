@@ -1,0 +1,49 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_28-e691148828439651d4539ec0f089d676273ced08",
+  "solcVersion": "0.8.28",
+  "solcLongVersion": "0.8.28+commit.7893614a",
+  "compilerType": "solc",
+  "toolVersions": {
+    "hardhat": "3.22.0"
+  },
+  "userSourceNameMap": {
+    "contracts/TaskBounties.sol": "project/contracts/TaskBounties.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "cancun",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode.linkReferences",
+            "evm.bytecode.object",
+            "evm.bytecode.opcodes",
+            "evm.bytecode.sourceMap",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.opcodes",
+            "evm.deployedBytecode.sourceMap",
+            "evm.methodIdentifiers"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/TaskBounties.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\n\n/// @title TaskBounties\n/// @notice Post a small task with an ETH reward. Someone submits their work, and the poster approves it (reward paid)\n///         or rejects it (the task reopens). The poster can cancel an open task at any time and gets the reward back.\n///         Submissions close at the task's deadline (stretch feature: deadlines and refunds).\n/// @dev Every state change emits an event: the backend learns everything from events, never from storage reads.\ncontract TaskBounties {\n    enum Status {\n        Open, // waiting for a submission\n        Submitted, // one submission is waiting for the poster's review\n        Completed, // approved, reward paid to the worker\n        Cancelled // cancelled by the poster, reward refunded\n    }\n\n    struct Task {\n        address poster;\n        uint64 deadline; // unix seconds; no submissions after this\n        Status status;\n        uint256 reward; // wei, held by this contract until approve/cancel\n        address worker; // current (or final) submitter\n        string title;\n    }\n\n    uint256 public constant MAX_TITLE = 100;\n    uint256 public constant MAX_DESCRIPTION = 500;\n    uint256 public constant MAX_PROOF = 300;\n\n    uint256 public taskCount;\n    mapping(uint256 => Task) private _tasks;\n\n    event TaskPosted(uint256 indexed taskId, address indexed poster, string title, string description, uint256 reward, uint64 deadline);\n    event WorkSubmitted(uint256 indexed taskId, address indexed worker, string proof);\n    event WorkRejected(uint256 indexed taskId, address indexed worker);\n    event TaskCompleted(uint256 indexed taskId, address indexed worker, uint256 reward);\n    event TaskCancelled(uint256 indexed taskId, address indexed poster, uint256 refund);\n\n    error InvalidTitle();\n    error InvalidDescription();\n    error InvalidProof();\n    error ZeroReward();\n    error InvalidDeadline();\n    error TaskNotFound(uint256 taskId);\n    error NotPoster(uint256 taskId);\n    error WrongStatus(uint256 taskId, Status status);\n    error DeadlinePassed(uint256 taskId);\n    error PosterCannotSubmit(uint256 taskId);\n    error TransferFailed();\n\n    modifier exists(uint256 taskId) {\n        if (taskId == 0 || taskId > taskCount) revert TaskNotFound(taskId);\n        _;\n    }\n\n    modifier onlyPoster(uint256 taskId) {\n        if (_tasks[taskId].poster != msg.sender) revert NotPoster(taskId);\n        _;\n    }\n\n    /// @notice Post a task. The ETH sent with this call is the reward, locked here until approve or cancel.\n    function postTask(string calldata title, string calldata description, uint64 deadline) external payable returns (uint256 taskId) {\n        if (bytes(title).length == 0 || bytes(title).length > MAX_TITLE) revert InvalidTitle();\n        if (bytes(description).length > MAX_DESCRIPTION) revert InvalidDescription();\n        if (msg.value == 0) revert ZeroReward();\n        if (deadline <= block.timestamp) revert InvalidDeadline();\n\n        taskId = ++taskCount;\n        _tasks[taskId] = Task({ poster: msg.sender, deadline: deadline, status: Status.Open, reward: msg.value, worker: address(0), title: title });\n        emit TaskPosted(taskId, msg.sender, title, description, msg.value, deadline);\n    }\n\n    /// @notice Submit your work (a link or short note) for an open task, before its deadline.\n    function submitWork(uint256 taskId, string calldata proof) external exists(taskId) {\n        Task storage t = _tasks[taskId];\n        if (t.status != Status.Open) revert WrongStatus(taskId, t.status);\n        if (block.timestamp > t.deadline) revert DeadlinePassed(taskId);\n        if (msg.sender == t.poster) revert PosterCannotSubmit(taskId);\n        if (bytes(proof).length == 0 || bytes(proof).length > MAX_PROOF) revert InvalidProof();\n\n        t.status = Status.Submitted;\n        t.worker = msg.sender;\n        emit WorkSubmitted(taskId, msg.sender, proof);\n    }\n\n    /// @notice Poster accepts the submission: the worker is paid the reward.\n    function approveWork(uint256 taskId) external exists(taskId) onlyPoster(taskId) {\n        Task storage t = _tasks[taskId];\n        if (t.status != Status.Submitted) revert WrongStatus(taskId, t.status);\n\n        // Checks -> Effects -> Interactions: state is final before any ETH leaves the contract.\n        uint256 amount = t.reward;\n        address worker = t.worker;\n        t.status = Status.Completed;\n        t.reward = 0;\n        emit TaskCompleted(taskId, worker, amount);\n\n        (bool ok, ) = worker.call{ value: amount }(\"\");\n        if (!ok) revert TransferFailed();\n    }\n\n    /// @notice Poster rejects the submission: the task is open again for someone else.\n    function rejectWork(uint256 taskId) external exists(taskId) onlyPoster(taskId) {\n        Task storage t = _tasks[taskId];\n        if (t.status != Status.Submitted) revert WrongStatus(taskId, t.status);\n\n        address worker = t.worker;\n        t.status = Status.Open;\n        t.worker = address(0);\n        emit WorkRejected(taskId, worker);\n    }\n\n    /// @notice Poster cancels an open task (e.g. nobody did it before the deadline) and gets the reward back.\n    /// @dev Not allowed while a submission is waiting for review, so a worker's submitted work can't be ignored by cancelling.\n    function cancelTask(uint256 taskId) external exists(taskId) onlyPoster(taskId) {\n        Task storage t = _tasks[taskId];\n        if (t.status != Status.Open) revert WrongStatus(taskId, t.status);\n\n        uint256 amount = t.reward;\n        t.status = Status.Cancelled;\n        t.reward = 0;\n        emit TaskCancelled(taskId, msg.sender, amount);\n\n        (bool ok, ) = msg.sender.call{ value: amount }(\"\");\n        if (!ok) revert TransferFailed();\n    }\n\n    /// @notice Read one task (handy for scripts and Etherscan; the app reads from the backend).\n    function getTask(uint256 taskId) external view exists(taskId) returns (Task memory) {\n        return _tasks[taskId];\n    }\n}\n"
+      }
+    }
+  }
+}
