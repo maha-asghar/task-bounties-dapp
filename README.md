@@ -118,9 +118,6 @@ Sepolia:
 |---|---|
 | ![](docs/screenshots/10-sepolia-task-completed.png) | ![](docs/screenshots/11-sepolia-leaderboard.png) |
 
-## Demo video
-<link>
-
 ## What I learned / what was hard
 - The backend only knows what events tell it. To show "rejected" on a submission I needed a `WorkRejected` event that names the worker, and a way to find the right submission row (the worker's latest one that has no rejection yet).
 - Reorgs: every table row points at the event that created it. When an event is removed, `onDelete: Cascade` removes the rows it created, and `SetNull` clears rejections and cancellations, so the status rolls back by itself.
